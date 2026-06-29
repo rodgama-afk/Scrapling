@@ -1,0 +1,153 @@
+"""Interface de linha de comando do scrapling-md."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import List, Optional
+
+from .config import ExtractOptions
+from .router import Router, write_result
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="scrapling-md",
+        description=(
+            "Extrai conteúdo de páginas web, vídeos, áudios e podcasts e salva "
+            "em Markdown (com frontmatter YAML) para aprendizado/treino de IA."
+        ),
+    )
+    parser.add_argument(
+        "sources",
+        nargs="*",
+        help="Uma ou mais URLs / caminhos de arquivo. Use também --batch.",
+    )
+    parser.add_argument(
+        "-o", "--out-dir", default="output",
+        help="Pasta de saída dos arquivos .md (padrão: ./output).",
+    )
+    parser.add_argument(
+        "--batch",
+        help="Arquivo de texto com uma fonte (URL/caminho) por linha.",
+    )
+    parser.add_argument(
+        "-t", "--type", choices=["web", "media", "rss"], default=None,
+        help="Força o tipo de fonte em vez de autodetectar.",
+    )
+    parser.add_argument(
+        "--stdout", action="store_true",
+        help="Imprime o Markdown no terminal em vez de gravar arquivos.",
+    )
+
+    web = parser.add_argument_group("web")
+    web.add_argument(
+        "--fetcher", choices=["auto", "basic", "stealth", "dynamic"], default="auto",
+        help="Estratégia de download de páginas (padrão: auto).",
+    )
+    web.add_argument(
+        "--full-page", action="store_true",
+        help="Não isola o conteúdo principal; converte a página inteira.",
+    )
+    web.add_argument(
+        "--css", default=None, help="Seletor CSS para extrair só parte da página.",
+    )
+
+    media = parser.add_argument_group("mídia / whisper")
+    media.add_argument(
+        "--whisper-model", default="small",
+        help="Modelo faster-whisper (tiny/base/small/medium/large-v3).",
+    )
+    media.add_argument("--device", default="auto", help="auto/cpu/cuda.")
+    media.add_argument(
+        "--language", "-l", default=None,
+        help="Idioma forçado para transcrição (ex.: pt, en). Padrão: auto.",
+    )
+    media.add_argument(
+        "--prefer-subtitles", action="store_true",
+        help="Usa legendas existentes quando houver, em vez de transcrever.",
+    )
+    media.add_argument(
+        "--timestamps", action="store_true",
+        help="Inclui marcações de tempo na transcrição.",
+    )
+
+    rss = parser.add_argument_group("rss / podcast")
+    rss.add_argument(
+        "--rss-limit", type=int, default=10,
+        help="Máximo de episódios a processar de um feed (padrão: 10).",
+    )
+    rss.add_argument(
+        "--no-transcribe", action="store_true",
+        help="Para RSS, gera apenas o índice do feed, sem transcrever áudios.",
+    )
+
+    parser.add_argument("-v", "--verbose", action="store_true", help="Saída detalhada.")
+    return parser
+
+
+def _options_from_args(args: argparse.Namespace) -> ExtractOptions:
+    fetcher = args.fetcher
+    if fetcher == "basic":
+        fetcher = "auto"
+    return ExtractOptions(
+        fetcher=fetcher,
+        main_content_only=not args.full_page,
+        css_selector=args.css,
+        whisper_model=args.whisper_model,
+        whisper_device=args.device,
+        language=args.language,
+        prefer_subtitles=args.prefer_subtitles,
+        include_timestamps=args.timestamps,
+        rss_limit=args.rss_limit,
+        rss_transcribe=not args.no_transcribe,
+        verbose=args.verbose,
+    )
+
+
+def _collect_sources(args: argparse.Namespace) -> List[str]:
+    sources: List[str] = list(args.sources)
+    if args.batch:
+        with open(args.batch, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    sources.append(line)
+    return sources
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    sources = _collect_sources(args)
+    if not sources:
+        parser.error("informe ao menos uma fonte (URL/caminho) ou use --batch.")
+
+    options = _options_from_args(args)
+    router = Router(options)
+
+    exit_code = 0
+    for source in sources:
+        try:
+            print(f"[scrapling-md] Extraindo: {source}", file=sys.stderr)
+            result = router.extract(source, force_type=args.type)
+        except Exception as exc:
+            print(f"[scrapling-md] ERRO em {source}: {exc}", file=sys.stderr)
+            exit_code = 1
+            continue
+
+        if args.stdout:
+            print(result.to_markdown())
+            for child in result.children:
+                print("\n\n" + "=" * 60 + "\n\n")
+                print(child.to_markdown())
+        else:
+            paths = write_result(result, args.out_dir)
+            for path in paths:
+                print(f"[scrapling-md] Gravado: {path}", file=sys.stderr)
+    return exit_code
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -1,0 +1,176 @@
+"""Testes do pacote scrapling_md (sem rede e sem Whisper)."""
+
+import os
+
+import pytest
+
+from scrapling_md import ExtractOptions, ExtractionResult, SourceType
+from scrapling_md.models import slugify, to_yaml_frontmatter
+from scrapling_md.router import Router, write_result
+from scrapling_md.extractors.media import MediaExtractor
+from scrapling_md.extractors.rss import RSSExtractor
+from scrapling_md.extractors.web import WebExtractor
+
+
+# --- models ---------------------------------------------------------------
+def test_slugify():
+    assert slugify("Olá, Mundo! Teste 123") == "olá-mundo-teste-123"
+    assert slugify("") == "sem-titulo"
+    assert slugify("a" * 200).count("a") <= 80
+
+
+def test_frontmatter_quoting_and_skips_empty():
+    fm = to_yaml_frontmatter({"title": 'A "B"', "tags": ["x", "y"], "nada": None, "vazio": ""})
+    assert 'title: "A \\"B\\""' in fm
+    assert "  - \"x\"" in fm
+    assert "nada" not in fm and "vazio" not in fm
+    assert fm.startswith("---") and fm.rstrip().endswith("---")
+
+
+def test_extraction_result_to_markdown_roundtrip():
+    r = ExtractionResult(
+        source_url="http://x",
+        source_type=SourceType.WEB,
+        title="Titulo",
+        body_markdown="corpo do texto",
+        metadata={"author": "Z", "word_count": 3},
+    )
+    md = r.to_markdown()
+    assert md.startswith("---\n")
+    assert 'source_type: "web"' in md
+    assert "# Titulo" in md
+    assert "corpo do texto" in md
+    assert r.suggested_filename() == "titulo.md"
+
+
+# --- detecção de roteamento ----------------------------------------------
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://www.youtube.com/watch?v=abc", SourceType.MEDIA),
+        ("https://youtu.be/abc", SourceType.MEDIA),
+        ("https://vimeo.com/12345", SourceType.MEDIA),
+        ("https://site.com/audio.mp3", SourceType.MEDIA),
+        ("https://site.com/feed.xml", SourceType.RSS),
+        ("https://site.com/podcast/rss", SourceType.RSS),
+        ("https://blog.com/artigo-legal", SourceType.WEB),
+        ("https://docs.python.org/3/library/os.html", SourceType.WEB),
+    ],
+)
+def test_router_detection(url, expected):
+    assert Router().detect(url) == expected
+
+
+def test_router_force_type():
+    assert Router().detect("https://blog.com/x", force_type="rss") == SourceType.RSS
+
+
+def test_format_duration():
+    assert MediaExtractor._format_duration(0) == "00:00"  # capítulo no início
+    assert MediaExtractor._format_duration(125) == "02:05"
+    assert MediaExtractor._format_duration(3725) == "01:02:05"
+    assert MediaExtractor._format_duration(None) == ""
+
+
+def test_can_handle_media_extensions():
+    assert MediaExtractor.can_handle("https://example.com/a.mp4")
+    assert MediaExtractor.can_handle("/local/path/song.flac")
+    assert not MediaExtractor.can_handle("https://example.com/page.html")
+
+
+# --- VTT / legendas -------------------------------------------------------
+def test_parse_vtt_strips_timestamps_and_dedupes():
+    vtt = (
+        "WEBVTT\n\n"
+        "1\n00:00:00.000 --> 00:00:02.000\nOlá pessoal\n\n"
+        "2\n00:00:02.000 --> 00:00:04.000\nOlá pessoal\n\n"
+        "3\n00:00:04.000 --> 00:00:06.000\n<c>bem</c> vindos\n"
+    )
+    text = MediaExtractor._parse_vtt(vtt)
+    assert "Olá pessoal" in text
+    assert text.count("Olá pessoal") == 1  # dedupe
+    assert "bem vindos" in text
+    assert "-->" not in text and "WEBVTT" not in text
+
+
+# --- RSS parsing ----------------------------------------------------------
+RSS_SAMPLE = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel>
+  <title>Meu Podcast</title>
+  <description>Um podcast de teste</description>
+  <itunes:author>Host Teste</itunes:author>
+  <item>
+    <title>Episódio 1</title>
+    <pubDate>Mon, 01 Jan 2024 10:00:00 GMT</pubDate>
+    <description>Primeiro episódio</description>
+    <enclosure url="https://cdn.test/ep1.mp3" type="audio/mpeg" length="1000"/>
+  </item>
+  <item>
+    <title>Episódio 2</title>
+    <description>Segundo episódio</description>
+    <enclosure url="https://cdn.test/ep2.mp3" type="audio/mpeg" length="2000"/>
+  </item>
+</channel></rss>""".encode("utf-8")
+
+
+def test_rss_parse_and_index():
+    ext = RSSExtractor(ExtractOptions(rss_transcribe=False))
+    feed = ext._parse(RSS_SAMPLE)
+    assert feed["title"] == "Meu Podcast"
+    assert feed["author"] == "Host Teste"
+    assert len(feed["items"]) == 2
+    assert feed["items"][0]["audio_url"] == "https://cdn.test/ep1.mp3"
+
+    index = ext._build_index("https://x/feed.xml", feed)
+    assert index.source_type == SourceType.RSS
+    assert index.metadata["episode_count"] == 2
+    assert "Episódio 1" in index.body_markdown
+
+
+# --- web (offline, via Selector) -----------------------------------------
+HTML_SAMPLE = (
+    '<html><head><title>Meu Artigo</title>'
+    '<meta name="description" content="Resumo aqui">'
+    '<meta name="author" content="Ana">'
+    '<meta property="og:site_name" content="Blog X"></head>'
+    '<body><nav>menu</nav><article><h1>Titulo</h1>'
+    '<p>Paragrafo <b>importante</b>.</p><script>bad()</script></article></body></html>'
+)
+
+
+def test_web_metadata_and_markdown_offline():
+    from scrapling import Selector
+
+    page = Selector(content=HTML_SAMPLE)
+    ext = WebExtractor(ExtractOptions(css_selector="article"))
+    meta = ext._extract_metadata(page)
+    assert meta["title"] == "Meu Artigo"
+    assert meta["description"] == "Resumo aqui"
+    assert meta["author"] == "Ana"
+    assert meta["site_name"] == "Blog X"
+
+    md = ext._to_markdown(page)
+    assert "importante" in md
+    assert "bad()" not in md  # script removido
+
+
+# --- escrita de arquivos --------------------------------------------------
+def test_write_result_with_children(tmp_path):
+    parent = ExtractionResult(
+        source_url="https://x/feed.xml",
+        source_type=SourceType.RSS,
+        title="Meu Podcast",
+        body_markdown="indice",
+        metadata={},
+        children=[
+            ExtractionResult("https://x/ep1.mp3", SourceType.MEDIA, title="Ep 1", body_markdown="t1"),
+            ExtractionResult("https://x/ep2.mp3", SourceType.MEDIA, title="Ep 2", body_markdown="t2"),
+        ],
+    )
+    paths = write_result(parent, str(tmp_path))
+    assert len(paths) == 3  # índice + 2 episódios
+    assert os.path.exists(paths[0])
+    assert any("001-ep-1.md" in p for p in paths)
+    with open(paths[0], encoding="utf-8") as fh:
+        assert "Meu Podcast" in fh.read()

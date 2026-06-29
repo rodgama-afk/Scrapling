@@ -91,6 +91,19 @@ shell = [
     "markdownify>=1.2.0",
     "scrapling[fetchers]",
 ]
+whisper = [
+    "faster-whisper>=1.0.0",
+]
+media = [
+    "yt-dlp>=2024.0.0",
+]
+# Companion app `scrapling_md`: extrai páginas/vídeos/áudios → Markdown para IA.
+extractor = [
+    "scrapling[fetchers]",
+    "markdownify>=1.2.0",
+    "yt-dlp>=2024.0.0",
+    "faster-whisper>=1.0.0",
+]
 all = [
     "scrapling[ai,shell]",
 ]
@@ -106,6 +119,7 @@ Repository = "https://github.com/D4Vinci/Scrapling"
 
 [project.scripts]
 scrapling = "scrapling.cli:main"
+scrapling-md = "scrapling_md.cli:main"
 
 [tool.setuptools]
 zip-safe = false
@@ -113,7 +127,7 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["scrapling*"]
+include = ["scrapling*", "scrapling_md*"]
 
 [tool.mypy]
 python_version = "3.10"
