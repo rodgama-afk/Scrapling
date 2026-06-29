@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -17,13 +18,21 @@ class SourceType(str, Enum):
     RSS = "rss"  # feed de podcast / RSS
 
 
-_SLUG_STRIP = re.compile(r"[^\w\s-]", re.UNICODE)
+# Apenas ASCII minúsculo, dígitos e hífen — máxima compatibilidade de nomes.
+_SLUG_STRIP = re.compile(r"[^a-z0-9\s-]")
 _SLUG_SPACES = re.compile(r"[\s_-]+")
 
 
 def slugify(value: str, max_length: int = 80) -> str:
-    """Transforma um texto em um nome de arquivo seguro (slug)."""
+    """Transforma um texto em um slug ASCII seguro para nomes de arquivo/pasta.
+
+    Acentos são transliterados (á→a, ç→c, ã→a, ñ→n) e qualquer caractere fora
+    de ``[a-z0-9-]`` é descartado, garantindo compatibilidade entre sistemas.
+    """
     value = (value or "").strip().lower()
+    # Transliteração: decompõe e remove marcas de acentuação (combining marks).
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
     value = _SLUG_STRIP.sub("", value)
     value = _SLUG_SPACES.sub("-", value).strip("-")
     if len(value) > max_length:

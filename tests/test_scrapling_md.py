@@ -14,7 +14,8 @@ from scrapling_md.extractors.web import WebExtractor
 
 # --- models ---------------------------------------------------------------
 def test_slugify():
-    assert slugify("Olá, Mundo! Teste 123") == "olá-mundo-teste-123"
+    assert slugify("Olá, Mundo! Teste 123") == "ola-mundo-teste-123"  # sem acentos
+    assert slugify("Ação & Coração — Ñandú") == "acao-coracao-nandu"
     assert slugify("") == "sem-titulo"
     assert slugify("a" * 200).count("a") <= 80
 
@@ -466,7 +467,7 @@ def test_scrap_dir_layout():
     r = ExtractionResult("https://www.ie.com.br/sobre", SourceType.WEB, title="Sobre Nós")
     when = datetime(2026, 6, 29, 14, 30, 5)
     d = scrap_dir("dataset", r, when)
-    assert d.replace("\\", "/") == "dataset/ie.com.br/2026-06-29/14-30-05-sobre-nós"
+    assert d.replace("\\", "/") == "dataset/ie.com.br/2026-06-29/14-30-05-sobre-nos"
 
 
 def test_save_scrap_single_page(tmp_path):
