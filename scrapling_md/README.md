@@ -90,6 +90,29 @@ produtos/serviços identificados, CTAs encontradas, palavras-chave/SEO e
 sugestões de copy (títulos de anúncio, posts e assuntos de e-mail) — tudo
 derivado de forma determinística do conteúdo rastreado.
 
+### Qualidade do Markdown gerado
+
+O Markdown é pós-processado para refletir fielmente a página, sem lixo:
+
+- **Seções destacadas:** títulos em estilo ATX (`#`, `##`, `###`), com linha em
+  branco antes de cada seção.
+- **Sem espaços/linhas em excesso:** espaços múltiplos colapsados, no máximo uma
+  linha em branco entre blocos, sem espaços no fim das linhas. Blocos de código
+  (```` ``` ````) são preservados intactos.
+- **Imagens como placeholders contextuais** (`--image-mode`): a descrição é
+  derivada de `alt` → `title` → `aria-label` → `figcaption` → nome do arquivo.
+  - `placeholder` (padrão): `![Imagem: Promoção de verão](/promo.jpg)`
+  - `describe`: `> 🖼️ **Imagem:** Promoção de verão` (sem link)
+  - `keep`: markdown de imagem padrão · `remove`: remove as imagens
+  - Imagens em **base64** viram `#imagem-incorporada` (não poluem o arquivo) e
+    **pixels de rastreamento/espaçadores** (1x1, `tracking-pixel.gif`, etc.) são
+    descartados.
+- **Remoção de "moldura":** `nav`, `footer`, `aside` e `form` são removidos por
+  padrão (use `--keep-boilerplate` para manter). O `header` e os botões são
+  preservados, pois costumam conter o título-herói e os CTAs.
+- **Limpeza de lixo:** links vazios (`[](url)`), marcadores de lista vazios,
+  comentários HTML e caracteres invisíveis (zero-width) são removidos.
+
 ### Principais opções
 
 | Opção | Descrição |
@@ -99,6 +122,8 @@ derivado de forma determinística do conteúdo rastreado.
 | `--fetcher {auto,basic,stealth,dynamic}` | Estratégia de download de páginas. |
 | `--css SELETOR` | Extrai apenas parte da página (ex.: `article`). |
 | `--full-page` | Converte a página inteira (sem isolar o conteúdo principal). |
+| `--image-mode` | `placeholder` (padrão) / `describe` / `keep` / `remove`. |
+| `--keep-boilerplate` | Mantém nav/rodapé/menus (por padrão são removidos). |
 | `--whisper-model` | Modelo Whisper: `tiny`/`base`/`small`/`medium`/`large-v3`. |
 | `--language, -l` | Idioma da transcrição (ex.: `pt`, `en`). Padrão: auto. |
 | `--prefer-subtitles` | Usa legendas existentes em vez de transcrever. |
@@ -164,6 +189,7 @@ scrapling_md/
 ├── config.py          # ExtractOptions (configurações)
 ├── models.py          # ExtractionResult, frontmatter YAML, slug
 ├── transcription.py    # Wrapper do faster-whisper (import lazy)
+├── markdown.py        # Conversor HTML→MD limpo + placeholders de imagem
 ├── crawler.py         # Crawler recursivo (BFS, mesmo domínio)
 ├── marketing.py       # Gerador de brief de marketing
 ├── router.py          # Detecção de tipo + escrita de arquivos
@@ -173,3 +199,28 @@ scrapling_md/
     ├── media.py       # vídeo/áudio (yt-dlp) → transcrição
     └── rss.py         # feeds RSS/podcast (lxml) → episódios
 ```
+
+## Melhorias sugeridas (roadmap)
+
+Ideias para deixar os `.md` ainda mais fiéis e limpos:
+
+1. **Descrição real de imagens via visão (LLM):** modo `--image-mode ai` que
+   envia a imagem a um modelo de visão e escreve uma legenda factual no
+   placeholder (hoje a descrição vem de `alt`/`figcaption`/nome do arquivo).
+2. **Extração de conteúdo principal (readability):** detectar o bloco de artigo
+   real (à la Readability/trafilatura) para remover sidebars e blocos repetidos
+   que não são `nav`/`footer`, melhorando ainda mais a relação sinal/ruído.
+3. **Tabelas e dados estruturados:** preservar `<table>` como tabelas Markdown e
+   capturar JSON-LD/schema.org (preço, autor, data) direto no frontmatter.
+4. **Transcrição com diarização e timestamps por seção:** identificar locutores
+   e quebrar a transcrição em seções com títulos/marcas de tempo navegáveis.
+5. **Deduplicação entre páginas:** remover blocos idênticos que se repetem em
+   todas as páginas do site (banners de cookies, chamadas globais).
+6. **Normalização de links:** converter links relativos em absolutos e,
+   opcionalmente, remover parâmetros de rastreamento (`utm_*`).
+7. **Chunking para RAG:** gerar `.jsonl` com o conteúdo dividido por seções
+   (respeitando os headings) com metadados, pronto para embeddings.
+8. **Resumo automático no frontmatter:** campo `summary` gerado por LLM para
+   acelerar buscas e indexação.
+
+Os itens 1 e 8 dependem de uma chave de LLM; os demais são determinísticos.

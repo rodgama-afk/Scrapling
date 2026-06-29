@@ -128,6 +128,70 @@ def test_rss_parse_and_index():
     assert "Episódio 1" in index.body_markdown
 
 
+# --- markdown: limpeza e imagens -----------------------------------------
+def test_clean_markdown_removes_junk():
+    from scrapling_md.markdown import clean_markdown
+
+    dirty = "# Titulo\n\n\n\nTexto    com   espaços.   \n\n\n[]( /vazio )\n[ok](/ok)\n* \n"
+    clean = clean_markdown(dirty)
+    assert "    " not in clean  # espaços múltiplos colapsados
+    assert "\n\n\n" not in clean  # sem 3+ quebras
+    assert "[](" not in clean  # link vazio removido
+    assert "[ok](/ok)" in clean
+    assert not clean.endswith(" ")  # sem espaço/linha final
+
+
+def test_clean_markdown_preserves_code_blocks():
+    from scrapling_md.markdown import clean_markdown
+
+    md = "Texto\n\n```\ndef  f():\n    return  1\n```\n"
+    out = clean_markdown(md)
+    assert "def  f():" in out  # espaços dentro do código preservados
+    assert "    return  1" in out
+
+
+def test_html_to_markdown_atx_headings():
+    from scrapling_md.markdown import html_to_markdown
+
+    md = html_to_markdown("<h1>Titulo</h1><h2>Seção</h2><p>oi</p>")
+    assert "# Titulo" in md
+    assert "## Seção" in md
+    assert "===" not in md and "---" not in md  # nada de setext
+
+
+def test_image_placeholder_modes():
+    from scrapling_md.markdown import html_to_markdown
+
+    html = '<img src="/promo-verao.jpg" alt="Promoção de verão">'
+    ph = html_to_markdown(html, image_mode="placeholder")
+    assert ph == "![Imagem: Promoção de verão](/promo-verao.jpg)"
+
+    desc = html_to_markdown(html, image_mode="describe")
+    assert "🖼️" in desc and "Promoção de verão" in desc and "](" not in desc
+
+    assert html_to_markdown(html, image_mode="remove") == ""
+
+
+def test_image_base64_and_noise_are_handled():
+    from scrapling_md.markdown import html_to_markdown
+
+    # base64 não polui o arquivo
+    b64 = html_to_markdown('<figure><img src="data:image/png;base64,AAAA"><figcaption>Gráfico</figcaption></figure>')
+    assert "base64" not in b64
+    assert "#imagem-incorporada" in b64 and "Gráfico" in b64
+
+    # pixel de rastreamento 1x1 é descartado
+    assert html_to_markdown('<img src="/pixel.gif" width="1" height="1">') == ""
+    assert html_to_markdown('<img src="/tracking-pixel.gif">') == ""
+
+
+def test_image_filename_fallback():
+    from scrapling_md.markdown import _humanize_filename
+
+    assert _humanize_filename("/img/banner-de-natal.png") == "banner de natal"
+    assert _humanize_filename("/img/8a3f9c2e1b.jpg") == "imagem"  # hash -> genérico
+
+
 # --- web (offline, via Selector) -----------------------------------------
 HTML_SAMPLE = (
     '<html><head><title>Meu Artigo</title>'

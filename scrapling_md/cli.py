@@ -52,6 +52,16 @@ def _build_parser() -> argparse.ArgumentParser:
     web.add_argument(
         "--css", default=None, help="Seletor CSS para extrair só parte da página.",
     )
+    web.add_argument(
+        "--image-mode", choices=["placeholder", "describe", "keep", "remove"],
+        default="placeholder",
+        help="Como tratar imagens: placeholder contextual (padrão), describe "
+             "(aviso sem link), keep (markdown normal) ou remove.",
+    )
+    web.add_argument(
+        "--keep-boilerplate", action="store_true",
+        help="Mantém nav/cabeçalho/rodapé/menus (por padrão são removidos).",
+    )
 
     media = parser.add_argument_group("mídia / whisper")
     media.add_argument(
@@ -113,6 +123,8 @@ def _options_from_args(args: argparse.Namespace) -> ExtractOptions:
         fetcher=fetcher,
         main_content_only=not args.full_page,
         css_selector=args.css,
+        image_mode=args.image_mode,
+        strip_boilerplate=not args.keep_boilerplate,
         whisper_model=args.whisper_model,
         whisper_device=args.device,
         language=args.language,

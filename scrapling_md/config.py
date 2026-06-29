@@ -35,6 +35,14 @@ class ExtractOptions:
     fetcher: str = "auto"
     main_content_only: bool = True
     css_selector: Optional[str] = None
+    # Remove blocos de navegação/rodapé/menus (nav, header, footer, aside, form).
+    strip_boilerplate: bool = True
+    # Tratamento de imagens no Markdown:
+    #   "placeholder" -> imagem com descrição contextual: ![Imagem: ...](src)
+    #   "describe"    -> apenas um aviso de bloco, sem o link: > 🖼️ Imagem: ...
+    #   "keep"        -> comportamento padrão do markdownify
+    #   "remove"      -> remove as imagens
+    image_mode: str = "placeholder"
 
     # --- Mídia / Whisper ---
     whisper_model: str = "small"

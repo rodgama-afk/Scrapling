@@ -194,7 +194,9 @@ class MediaExtractor(BaseExtractor):
             parts.append("\n".join(ch_lines))
 
         parts.append("## Transcrição\n\n" + transcript.strip())
-        return "\n\n".join(parts).strip()
+        from ..markdown import clean_markdown
+
+        return clean_markdown("\n\n".join(parts))
 
     def extract(self, source: str) -> ExtractionResult:
         info = self._ydl_info(source)

@@ -105,9 +105,30 @@ class WebExtractor(BaseExtractor):
             meta["published"] = published
         return meta
 
+    # Tags de "moldura" da página (menus, rodapés, barras laterais, formulários)
+    # que viram lixo no Markdown. NÃO incluímos <header>/<button>: eles costumam
+    # conter o título-herói e os CTAs, que são conteúdo legítimo da página.
+    _BOILERPLATE_TAGS = ("nav", "footer", "aside", "form")
+
+    def _clean_target(self, target):
+        """Devolve um Selector limpo: sem scripts, conteúdo oculto e boilerplate."""
+        from scrapling.core.shell import Convertor
+
+        body = self._first(target, "body") or target
+        body = Convertor._strip_noise_tags(body)  # script/style/noscript/svg
+        body = Convertor._sanitize_for_ai(body)  # ocultos/comentários/invisíveis
+        if self.options.strip_boilerplate:
+            try:
+                root = body._root
+                for el in list(root.iter(*self._BOILERPLATE_TAGS)):
+                    el.drop_tree()
+            except Exception:
+                pass
+        return body
+
     def _to_markdown(self, page) -> str:
-        """Converte o conteúdo da página em Markdown reaproveitando o Scrapling."""
-        from markdownify import markdownify
+        """Converte o conteúdo da página em Markdown limpo e contextual."""
+        from ..markdown import clean_markdown, html_to_markdown
 
         target = page
         if self.options.css_selector:
@@ -116,20 +137,19 @@ class WebExtractor(BaseExtractor):
                 target = selected
 
         if self.options.main_content_only:
-            # Reaproveita a limpeza "AI-safe" do Scrapling (remove scripts,
-            # conteúdo oculto, comentários, caracteres invisíveis).
             try:
-                from scrapling.core.shell import Convertor
-
-                body = self._first(target, "body") or target
-                body = Convertor._strip_noise_tags(body)
-                body = Convertor._sanitize_for_ai(body)
-                return markdownify(body.html_content).strip()
+                clean = self._clean_target(target)
+                return html_to_markdown(clean.html_content, image_mode=self.options.image_mode)
             except Exception:
                 pass
 
         html = getattr(target, "html_content", None) or str(target)
-        return markdownify(html).strip()
+        try:
+            return html_to_markdown(html, image_mode=self.options.image_mode)
+        except Exception:
+            from markdownify import markdownify
+
+            return clean_markdown(markdownify(html))
 
     def fetch_page(self, source: str):
         """Baixa a página e devolve o objeto Selector do Scrapling."""
