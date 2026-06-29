@@ -67,6 +67,29 @@ scrapling-md --batch urls.txt -o dataset/
 scrapling-md "https://exemplo.com" --stdout
 ```
 
+### Crawling recursivo + geração de marketing
+
+```bash
+# Rastreia o site inteiro (seguindo links internos) e salva uma página por .md
+scrapling-md "https://www.exemplo.com.br/" --recursive --max-depth 2 --max-pages 50 -o dataset/
+
+# Rastreia e gera um brief de marketing (MARKETING.md) a partir de todo o conteúdo
+scrapling-md "https://www.exemplo.com.br/" --recursive --marketing -o dataset/
+
+# Restringir o que é seguido
+scrapling-md "https://www.exemplo.com.br/" -r --url-includes "/blog" --url-excludes "/admin" --delay 0.5
+```
+
+O modo recursivo segue apenas links do **mesmo domínio** (incluindo subdomínios)
+por padrão, respeita `--max-depth`/`--max-pages` e ignora arquivos não-HTML
+(PDF, imagens, etc.). Use `--all-domains` para liberar links externos e
+`--delay` para um crawl mais educado.
+
+O `MARKETING.md` gerado contém: visão geral da marca, propostas de valor,
+produtos/serviços identificados, CTAs encontradas, palavras-chave/SEO e
+sugestões de copy (títulos de anúncio, posts e assuntos de e-mail) — tudo
+derivado de forma determinística do conteúdo rastreado.
+
 ### Principais opções
 
 | Opção | Descrição |
@@ -82,6 +105,12 @@ scrapling-md "https://exemplo.com" --stdout
 | `--timestamps` | Inclui marcações de tempo na transcrição. |
 | `--rss-limit` | Máximo de episódios processados de um feed. |
 | `--no-transcribe` | Para RSS, gera só o índice do feed. |
+| `-r, --recursive` | Rastreia o site seguindo links internos. |
+| `--max-depth` / `--max-pages` | Limites do crawler (padrão: 2 / 50). |
+| `--all-domains` | Permite seguir links para fora do domínio inicial. |
+| `--url-includes` / `--url-excludes` | Filtra URLs por substring. |
+| `--delay` | Segundos entre requisições (crawl educado). |
+| `--marketing` | Gera um brief de marketing (`MARKETING.md`). |
 | `--stdout` | Imprime o Markdown em vez de gravar arquivos. |
 
 ## Uso como biblioteca
@@ -107,6 +136,14 @@ opts = ExtractOptions(
     css_selector="article",
 )
 result = extract("https://exemplo.com", options=opts)
+
+# Crawling recursivo + marketing pela API
+from scrapling_md import Crawler, MarketingGenerator, ExtractOptions
+
+opts = ExtractOptions(recursive=True, max_depth=2, max_pages=50)
+pages = Crawler(opts).crawl("https://www.exemplo.com.br/")
+brief = MarketingGenerator().generate(pages, "https://www.exemplo.com.br/")
+print(brief.to_markdown())
 ```
 
 ## Como funciona o roteamento automático
@@ -127,6 +164,8 @@ scrapling_md/
 ├── config.py          # ExtractOptions (configurações)
 ├── models.py          # ExtractionResult, frontmatter YAML, slug
 ├── transcription.py    # Wrapper do faster-whisper (import lazy)
+├── crawler.py         # Crawler recursivo (BFS, mesmo domínio)
+├── marketing.py       # Gerador de brief de marketing
 ├── router.py          # Detecção de tipo + escrita de arquivos
 ├── cli.py             # Interface de linha de comando
 └── extractors/

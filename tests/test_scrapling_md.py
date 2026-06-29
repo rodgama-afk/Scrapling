@@ -156,6 +156,94 @@ def test_web_metadata_and_markdown_offline():
 
 
 # --- escrita de arquivos --------------------------------------------------
+# --- crawler (offline) ----------------------------------------------------
+def test_registrable_domain():
+    from scrapling_md.crawler import _registrable_domain
+
+    assert _registrable_domain("www.ci.com.br") == "ci.com.br"
+    assert _registrable_domain("loja.ci.com.br") == "ci.com.br"
+    assert _registrable_domain("exemplo.com") == "exemplo.com"
+    assert _registrable_domain("www.exemplo.com") == "exemplo.com"
+
+
+def test_crawler_allowed_filters():
+    from scrapling_md.crawler import Crawler
+
+    opts = ExtractOptions(same_domain_only=True, url_excludes="/admin")
+    c = Crawler(opts)
+    root = "www.ci.com.br"
+    assert c._allowed("https://www.ci.com.br/produtos", root)
+    assert c._allowed("https://loja.ci.com.br/x", root)  # subdomínio
+    assert not c._allowed("https://outrosite.com/x", root)  # outro domínio
+    assert not c._allowed("https://www.ci.com.br/admin/login", root)  # excluído
+    assert not c._allowed("https://www.ci.com.br/arquivo.pdf", root)  # não-HTML
+
+
+def test_extract_links_offline():
+    from scrapling import Selector
+    from scrapling_md.extractors.web import WebExtractor
+
+    html = (
+        '<html><body>'
+        '<a href="/produtos">Produtos</a>'
+        '<a href="https://www.ci.com.br/sobre">Sobre</a>'
+        '<a href="#topo">Topo</a>'
+        '<a href="mailto:x@y.com">Email</a>'
+        '<a href="/produtos">Dup</a>'
+        '</body></html>'
+    )
+    page = Selector(content=html)
+    links = WebExtractor().extract_links(page, "https://www.ci.com.br/")
+    urls = [u for u, _ in links]
+    assert "https://www.ci.com.br/produtos" in urls
+    assert "https://www.ci.com.br/sobre" in urls
+    assert all("mailto:" not in u and "#" not in u for u in urls)
+    assert urls.count("https://www.ci.com.br/produtos") == 1  # sem duplicatas
+
+
+# --- marketing (offline) --------------------------------------------------
+def _fake_corpus():
+    home = ExtractionResult(
+        "https://acme.com/", SourceType.WEB, title="ACME | Soluções de Pagamento",
+        body_markdown="Pague mais rápido\n=================\n\nA ACME facilita pagamentos online.\n\nSegurança total\n---------------\nFale conosco para saber mais.",
+        metadata={"site_name": "ACME", "description": "A ACME facilita pagamentos online para empresas."},
+    )
+    prod = ExtractionResult(
+        "https://acme.com/produtos", SourceType.WEB, title="Produtos | ACME",
+        body_markdown="# Produtos\n\nMaquininha\n----------\nReceba na hora.\n\nLink de pagamento\n-----------------\nVenda pelo WhatsApp. Solicite uma demonstração.",
+        metadata={"description": "Conheça os produtos ACME."},
+    )
+    return [home, prod]
+
+
+def test_marketing_generate():
+    from scrapling_md.marketing import MarketingGenerator
+
+    brief = MarketingGenerator().generate(_fake_corpus(), "https://acme.com/")
+    assert brief.metadata["kind"] == "marketing-brief"
+    assert brief.metadata["brand"] == "ACME"
+    md = brief.to_markdown()
+    assert "Brief de marketing — ACME" in md
+    assert "Propostas de valor" in md
+    assert "Produtos e serviços identificados" in md
+    assert "solicite" in md.lower()  # CTA detectada
+    assert "Palavras-chave" in md
+    assert "Títulos de anúncio" in md
+    # marca aparece nas sugestões de copy
+    assert "ACME" in md
+
+
+def test_marketing_headings_parser():
+    from scrapling_md.marketing import _headings
+
+    md = "# Titulo ATX\n\nSetext H1\n=========\n\nSetext H2\n---------\n\nnormal"
+    hs = _headings(md)
+    assert "Titulo ATX" in hs
+    assert "Setext H1" in hs
+    assert "Setext H2" in hs
+    assert "normal" not in hs
+
+
 def test_write_result_with_children(tmp_path):
     parent = ExtractionResult(
         source_url="https://x/feed.xml",

@@ -17,6 +17,8 @@ Uso como biblioteca:
 from .models import ExtractionResult, SourceType
 from .router import Router, extract, extract_to_file
 from .config import ExtractOptions
+from .crawler import Crawler
+from .marketing import MarketingGenerator
 
 __version__ = "0.1.0"
 
@@ -24,6 +26,8 @@ __all__ = [
     "extract",
     "extract_to_file",
     "Router",
+    "Crawler",
+    "MarketingGenerator",
     "ExtractionResult",
     "SourceType",
     "ExtractOptions",

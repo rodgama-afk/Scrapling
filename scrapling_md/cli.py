@@ -72,6 +72,25 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Inclui marcações de tempo na transcrição.",
     )
 
+    crawl = parser.add_argument_group("crawler recursivo")
+    crawl.add_argument(
+        "-r", "--recursive", action="store_true",
+        help="Rastreia o site seguindo links internos a partir da URL inicial.",
+    )
+    crawl.add_argument("--max-depth", type=int, default=2, help="Profundidade máxima (padrão: 2).")
+    crawl.add_argument("--max-pages", type=int, default=50, help="Máximo de páginas (padrão: 50).")
+    crawl.add_argument(
+        "--all-domains", action="store_true",
+        help="Permite seguir links para fora do domínio inicial.",
+    )
+    crawl.add_argument("--url-includes", default=None, help="Só segue URLs que contenham esta substring.")
+    crawl.add_argument("--url-excludes", default=None, help="Ignora URLs que contenham esta substring.")
+    crawl.add_argument("--delay", type=float, default=0.0, help="Segundos entre requisições (educado).")
+    crawl.add_argument(
+        "--marketing", action="store_true",
+        help="Gera um brief de marketing (MARKETING.md) a partir do conteúdo rastreado/extraído.",
+    )
+
     rss = parser.add_argument_group("rss / podcast")
     rss.add_argument(
         "--rss-limit", type=int, default=10,
@@ -101,6 +120,13 @@ def _options_from_args(args: argparse.Namespace) -> ExtractOptions:
         include_timestamps=args.timestamps,
         rss_limit=args.rss_limit,
         rss_transcribe=not args.no_transcribe,
+        recursive=args.recursive,
+        max_depth=args.max_depth,
+        max_pages=args.max_pages,
+        same_domain_only=not args.all_domains,
+        url_includes=args.url_includes,
+        url_excludes=args.url_excludes,
+        crawl_delay=args.delay,
         verbose=args.verbose,
     )
 
@@ -128,10 +154,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     router = Router(options)
 
     exit_code = 0
+    # Corpus acumulado (para gerar o brief de marketing ao final).
+    corpus: List = []
+
     for source in sources:
         try:
-            print(f"[scrapling-md] Extraindo: {source}", file=sys.stderr)
-            result = router.extract(source, force_type=args.type)
+            if options.recursive and (args.type in (None, "web")):
+                from .crawler import Crawler
+
+                print(f"[scrapling-md] Rastreando (recursivo): {source}", file=sys.stderr)
+                crawler = Crawler(options)
+                result = crawler.crawl_as_result(source)
+                corpus.extend(result.children)
+            else:
+                print(f"[scrapling-md] Extraindo: {source}", file=sys.stderr)
+                result = router.extract(source, force_type=args.type)
+                corpus.append(result)
+                corpus.extend(result.children)
         except Exception as exc:
             print(f"[scrapling-md] ERRO em {source}: {exc}", file=sys.stderr)
             exit_code = 1
@@ -146,6 +185,20 @@ def main(argv: Optional[List[str]] = None) -> int:
             paths = write_result(result, args.out_dir)
             for path in paths:
                 print(f"[scrapling-md] Gravado: {path}", file=sys.stderr)
+
+    # Geração de marketing a partir de todo o conteúdo coletado.
+    if args.marketing and corpus:
+        from .marketing import MarketingGenerator
+
+        brief = MarketingGenerator().generate(corpus, sources[0])
+        if args.stdout:
+            print("\n\n" + "=" * 60 + "\n\n")
+            print(brief.to_markdown())
+        else:
+            paths = write_result(brief, args.out_dir, filename="MARKETING.md")
+            for path in paths:
+                print(f"[scrapling-md] Brief de marketing: {path}", file=sys.stderr)
+
     return exit_code
 
 

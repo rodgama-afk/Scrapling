@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urldefrag, urljoin, urlparse
 
 from ..config import ExtractOptions
 from ..models import ExtractionResult, SourceType
@@ -131,8 +131,12 @@ class WebExtractor(BaseExtractor):
         html = getattr(target, "html_content", None) or str(target)
         return markdownify(html).strip()
 
-    def extract(self, source: str) -> ExtractionResult:
-        page = self._fetch(source)
+    def fetch_page(self, source: str):
+        """Baixa a página e devolve o objeto Selector do Scrapling."""
+        return self._fetch(source)
+
+    def build_result(self, page, source: str) -> ExtractionResult:
+        """Monta o ``ExtractionResult`` a partir de uma página já baixada."""
         metadata = self._extract_metadata(page)
         body = self._to_markdown(page)
         metadata["word_count"] = len(body.split())
@@ -143,3 +147,30 @@ class WebExtractor(BaseExtractor):
             body_markdown=body,
             metadata=metadata,
         )
+
+    def extract_links(self, page, base_url: str) -> List[Tuple[str, str]]:
+        """Extrai links (url_absoluta, texto) da página, sem duplicatas."""
+        links: List[Tuple[str, str]] = []
+        seen = set()
+        try:
+            anchors = page.css("a")
+        except Exception:
+            return links
+        for a in anchors:
+            href = a.attrib.get("href")
+            if not href:
+                continue
+            href = href.strip()
+            if href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                continue
+            absolute = urldefrag(urljoin(base_url, href))[0]
+            if absolute in seen:
+                continue
+            seen.add(absolute)
+            text = (a.text or "").strip()
+            links.append((absolute, text))
+        return links
+
+    def extract(self, source: str) -> ExtractionResult:
+        page = self._fetch(source)
+        return self.build_result(page, source)

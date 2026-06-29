@@ -48,6 +48,16 @@ class ExtractOptions:
     rss_limit: int = 10
     rss_transcribe: bool = True
 
+    # --- Crawling recursivo ---
+    recursive: bool = False
+    max_depth: int = 2
+    max_pages: int = 50
+    same_domain_only: bool = True
+    include_subdomains: bool = True
+    url_includes: Optional[str] = None  # só segue URLs contendo esta substring
+    url_excludes: Optional[str] = None  # ignora URLs contendo esta substring
+    crawl_delay: float = 0.0  # segundos entre requisições (educado)
+
     # --- Geral ---
     timeout: int = 60
     verbose: bool = False
