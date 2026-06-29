@@ -90,6 +90,33 @@ produtos/serviços identificados, CTAs encontradas, palavras-chave/SEO e
 sugestões de copy (títulos de anúncio, posts e assuntos de e-mail) — tudo
 derivado de forma determinística do conteúdo rastreado.
 
+### Organização do dataset
+
+Cada scrap é salvo como uma **subpasta autocontida**, organizada por
+domínio e data, sem misturar execuções diferentes:
+
+```
+dataset/
+└── ie.com.br/
+    └── 2026-06-29/
+        └── 14-30-05-pagina-inicial/
+            ├── index.md        # página única OU mapa do site (crawl)
+            ├── pages/           # (crawl) uma página do site por arquivo
+            │   ├── 001-....md
+            │   └── ...
+            ├── MARKETING.md     # se --marketing
+            ├── chunks.jsonl     # se --chunks
+            ├── manifest.json    # metadados (fonte, data, arquivos, contagens)
+            └── README.md        # resumo humano do scrap
+```
+
+- A hora (`HH-MM-SS`) no caminho garante que **cada execução cria uma pasta
+  nova** — re-scrapes nunca sobrescrevem o histórico.
+- `MARKETING.md` e `chunks.jsonl` ficam **dentro** da pasta do scrap (são
+  gerados a partir do conteúdo daquele scrap).
+- A porta e credenciais são removidas do nome do domínio (compatível com
+  Windows). Caminhos locais usam o domínio `local`.
+
 ### Qualidade do Markdown gerado
 
 O Markdown é pós-processado para refletir fielmente a página, sem lixo:
@@ -185,13 +212,13 @@ opts = ExtractOptions(
 )
 result = extract("https://exemplo.com", options=opts)
 
-# Crawling recursivo + marketing pela API
-from scrapling_md import Crawler, MarketingGenerator, ExtractOptions
+# Crawling recursivo + salvar como scrap organizado (subpasta própria)
+from scrapling_md import Crawler, save_scrap, ExtractOptions
 
 opts = ExtractOptions(recursive=True, max_depth=2, max_pages=50)
-pages = Crawler(opts).crawl("https://www.exemplo.com.br/")
-brief = MarketingGenerator().generate(pages, "https://www.exemplo.com.br/")
-print(brief.to_markdown())
+site = Crawler(opts).crawl_as_result("https://www.exemplo.com.br/")
+manifest = save_scrap(site, "dataset", marketing=True, chunks=True)
+print("Scrap salvo em:", manifest["directory"])
 ```
 
 ## Como funciona o roteamento automático

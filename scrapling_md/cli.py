@@ -7,7 +7,7 @@ import sys
 from typing import List, Optional
 
 from .config import ExtractOptions
-from .router import Router, write_result
+from .router import Router
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -211,23 +211,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     router = Router(options)
 
     exit_code = 0
-    # Corpus acumulado (para gerar o brief de marketing ao final).
-    corpus: List = []
-
     for source in sources:
         try:
             if options.recursive and (args.type in (None, "web")):
                 from .crawler import Crawler
 
                 print(f"[scrapling-md] Rastreando (recursivo): {source}", file=sys.stderr)
-                crawler = Crawler(options)
-                result = crawler.crawl_as_result(source)
-                corpus.extend(result.children)
+                result = Crawler(options).crawl_as_result(source)
             else:
                 print(f"[scrapling-md] Extraindo: {source}", file=sys.stderr)
                 result = router.extract(source, force_type=args.type)
-                corpus.append(result)
-                corpus.extend(result.children)
         except Exception as exc:
             print(f"[scrapling-md] ERRO em {source}: {exc}", file=sys.stderr)
             exit_code = 1
@@ -238,34 +231,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             for child in result.children:
                 print("\n\n" + "=" * 60 + "\n\n")
                 print(child.to_markdown())
-        else:
-            paths = write_result(result, args.out_dir)
-            for path in paths:
-                print(f"[scrapling-md] Gravado: {path}", file=sys.stderr)
+            continue
 
-    # Geração de chunks (.jsonl) para RAG a partir de todo o conteúdo.
-    if args.chunks and corpus and not args.stdout:
-        import os
+        # Cada scrap é salvo em sua própria subpasta autocontida.
+        from .storage import save_scrap
 
-        from .chunking import results_to_chunks, write_jsonl
-
-        chunks = results_to_chunks(corpus, max_chars=args.chunk_size)
-        os.makedirs(args.out_dir, exist_ok=True)
-        path = write_jsonl(chunks, os.path.join(args.out_dir, "chunks.jsonl"))
-        print(f"[scrapling-md] Chunks RAG ({len(chunks)}): {path}", file=sys.stderr)
-
-    # Geração de marketing a partir de todo o conteúdo coletado.
-    if args.marketing and corpus:
-        from .marketing import MarketingGenerator
-
-        brief = MarketingGenerator().generate(corpus, sources[0])
-        if args.stdout:
-            print("\n\n" + "=" * 60 + "\n\n")
-            print(brief.to_markdown())
-        else:
-            paths = write_result(brief, args.out_dir, filename="MARKETING.md")
-            for path in paths:
-                print(f"[scrapling-md] Brief de marketing: {path}", file=sys.stderr)
+        manifest = save_scrap(
+            result, args.out_dir,
+            options=options,
+            marketing=args.marketing,
+            chunks=args.chunks,
+            chunk_size=args.chunk_size,
+        )
+        print(f"[scrapling-md] Scrap salvo em: {manifest['directory']} "
+              f"({manifest['page_count']} página(s), {len(manifest['files'])} arquivo(s))",
+              file=sys.stderr)
 
     return exit_code
 

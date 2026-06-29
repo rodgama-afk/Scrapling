@@ -453,6 +453,79 @@ def test_marketing_headings_parser():
     assert "normal" not in hs
 
 
+# --- organização do dataset (storage) ------------------------------------
+def test_scrap_dir_layout():
+    from datetime import datetime
+
+    from scrapling_md.storage import _domain, scrap_dir
+
+    assert _domain("https://www.ie.com.br/contato") == "ie.com.br"
+    assert _domain("http://127.0.0.1:8099/x") == "127.0.0.1"  # sem porta
+    assert _domain("/caminho/local.mp3") == "local"
+
+    r = ExtractionResult("https://www.ie.com.br/sobre", SourceType.WEB, title="Sobre Nós")
+    when = datetime(2026, 6, 29, 14, 30, 5)
+    d = scrap_dir("dataset", r, when)
+    assert d.replace("\\", "/") == "dataset/ie.com.br/2026-06-29/14-30-05-sobre-nós"
+
+
+def test_save_scrap_single_page(tmp_path):
+    from datetime import datetime
+
+    from scrapling_md.storage import save_scrap
+
+    r = ExtractionResult("https://acme.com/p", SourceType.WEB, title="Página X",
+                         body_markdown="# Página X\n\nConteúdo.", metadata={"author": "Ana"})
+    m = save_scrap(r, str(tmp_path), when=datetime(2026, 1, 2, 3, 4, 5))
+    d = m["directory"]
+    assert os.path.isfile(os.path.join(d, "index.md"))
+    assert os.path.isfile(os.path.join(d, "manifest.json"))
+    assert os.path.isfile(os.path.join(d, "README.md"))
+    assert "acme.com" in d and "2026-01-02" in d and "03-04-05" in d
+    assert m["page_count"] == 1
+    assert set(["index.md", "README.md", "manifest.json"]).issubset(set(m["files"]))
+
+
+def test_save_scrap_crawl_with_extras(tmp_path):
+    from datetime import datetime
+
+    from scrapling_md.storage import save_scrap
+
+    root = ExtractionResult(
+        "https://acme.com/", SourceType.WEB, title="Acme site",
+        body_markdown="## Páginas\n\n- home",
+        metadata={},
+        children=[
+            ExtractionResult("https://acme.com/a", SourceType.WEB, title="A",
+                             body_markdown="# A\n\nTexto A.", metadata={}),
+            ExtractionResult("https://acme.com/b", SourceType.WEB, title="B",
+                             body_markdown="# B\n\nTexto B.", metadata={}),
+        ],
+    )
+    m = save_scrap(root, str(tmp_path), marketing=True, chunks=True,
+                   when=datetime(2026, 1, 2, 3, 4, 5))
+    d = m["directory"]
+    assert os.path.isfile(os.path.join(d, "pages", "001-a.md"))
+    assert os.path.isfile(os.path.join(d, "pages", "002-b.md"))
+    assert os.path.isfile(os.path.join(d, "MARKETING.md"))
+    assert os.path.isfile(os.path.join(d, "chunks.jsonl"))
+    assert m["page_count"] == 3
+    assert m["marketing"] is True
+    assert m["chunks"] and m["chunks"] > 0
+
+
+def test_save_scrap_never_overwrites(tmp_path):
+    from datetime import datetime
+
+    from scrapling_md.storage import save_scrap
+
+    r = ExtractionResult("https://acme.com/p", SourceType.WEB, title="Dup")
+    when = datetime(2026, 1, 2, 3, 4, 5)
+    d1 = save_scrap(r, str(tmp_path), when=when)["directory"]
+    d2 = save_scrap(r, str(tmp_path), when=when)["directory"]  # mesmo instante
+    assert d1 != d2  # cria nova pasta em vez de sobrescrever
+
+
 def test_write_result_with_children(tmp_path):
     parent = ExtractionResult(
         source_url="https://x/feed.xml",
