@@ -112,6 +112,20 @@ O Markdown é pós-processado para refletir fielmente a página, sem lixo:
   preservados, pois costumam conter o título-herói e os CTAs.
 - **Limpeza de lixo:** links vazios (`[](url)`), marcadores de lista vazios,
   comentários HTML e caracteres invisíveis (zero-width) são removidos.
+- **Conteúdo principal (readability):** detecta e isola o bloco do artigo,
+  descartando barras laterais e blocos de "leia também" que não são
+  `nav`/`footer` (`--no-main-content` para desligar).
+- **Dados estruturados:** captura JSON-LD/schema.org (autor, datas, preço,
+  marca, avaliação) direto no frontmatter (`--no-structured` para desligar).
+- **Tabelas:** `<table>` é preservada como tabela Markdown.
+- **Links normalizados:** relativos viram absolutos e parâmetros de
+  rastreamento (`utm_*`, `fbclid`, `gclid`, ...) são removidos.
+- **Deduplicação entre páginas (crawl):** blocos repetidos em quase todas as
+  páginas (banner de cookies, chamadas globais) são removidos.
+- **Transcrição em seções:** `--transcript-sections` agrupa o áudio em seções
+  com marca de tempo (`### [mm:ss]`), ótimo para navegação e chunking.
+- **Chunks para RAG:** `--chunks` gera um `chunks.jsonl` com o conteúdo dividido
+  por seção (headings) e metadados, pronto para embeddings.
 
 ### Principais opções
 
@@ -124,6 +138,15 @@ O Markdown é pós-processado para refletir fielmente a página, sem lixo:
 | `--full-page` | Converte a página inteira (sem isolar o conteúdo principal). |
 | `--image-mode` | `placeholder` (padrão) / `describe` / `keep` / `remove`. |
 | `--keep-boilerplate` | Mantém nav/rodapé/menus (por padrão são removidos). |
+| `--no-main-content` | Desliga a extração do conteúdo principal (readability). |
+| `--no-structured` | Não captura dados estruturados (JSON-LD/schema.org). |
+| `--keep-tracking` | Mantém parâmetros `utm_*`/`fbclid`/... nos links. |
+| `--relative-links` | Não converte links relativos em absolutos. |
+| `--transcript-sections` | Agrupa a transcrição em seções com marca de tempo. |
+| `--section-seconds` | Duração de cada seção da transcrição (padrão: 120s). |
+| `--no-dedup` | Não remove blocos repetidos entre páginas do site. |
+| `--chunks` | Gera também `chunks.jsonl` (conteúdo dividido por seção). |
+| `--chunk-size` | Tamanho máximo de cada chunk em caracteres (padrão: 1500). |
 | `--whisper-model` | Modelo Whisper: `tiny`/`base`/`small`/`medium`/`large-v3`. |
 | `--language, -l` | Idioma da transcrição (ex.: `pt`, `en`). Padrão: auto. |
 | `--prefer-subtitles` | Usa legendas existentes em vez de transcrever. |
@@ -189,7 +212,11 @@ scrapling_md/
 ├── config.py          # ExtractOptions (configurações)
 ├── models.py          # ExtractionResult, frontmatter YAML, slug
 ├── transcription.py    # Wrapper do faster-whisper (import lazy)
-├── markdown.py        # Conversor HTML→MD limpo + placeholders de imagem
+├── markdown.py        # Conversor HTML→MD limpo + imagens + links normalizados
+├── content.py         # Extração do conteúdo principal (readability-lite)
+├── structured.py      # Dados estruturados JSON-LD/schema.org → frontmatter
+├── dedup.py           # Deduplicação de blocos entre páginas
+├── chunking.py        # Divisão por seções → chunks.jsonl (RAG)
 ├── crawler.py         # Crawler recursivo (BFS, mesmo domínio)
 ├── marketing.py       # Gerador de brief de marketing
 ├── router.py          # Detecção de tipo + escrita de arquivos
@@ -200,27 +227,18 @@ scrapling_md/
     └── rss.py         # feeds RSS/podcast (lxml) → episódios
 ```
 
-## Melhorias sugeridas (roadmap)
+## Melhorias já implementadas
 
-Ideias para deixar os `.md` ainda mais fiéis e limpos:
+- ✅ **Extração de conteúdo principal (readability)** — `content.py`
+- ✅ **Tabelas Markdown + dados estruturados (JSON-LD/schema.org)** — `structured.py`
+- ✅ **Transcrição em seções com timestamps** — `transcription.py`
+- ✅ **Deduplicação entre páginas** — `dedup.py`
+- ✅ **Normalização de links (absolutos + sem trackers)** — `markdown.py`
+- ✅ **Chunking para RAG (`chunks.jsonl`)** — `chunking.py`
+
+## Roadmap (dependem de LLM)
 
 1. **Descrição real de imagens via visão (LLM):** modo `--image-mode ai` que
-   envia a imagem a um modelo de visão e escreve uma legenda factual no
-   placeholder (hoje a descrição vem de `alt`/`figcaption`/nome do arquivo).
-2. **Extração de conteúdo principal (readability):** detectar o bloco de artigo
-   real (à la Readability/trafilatura) para remover sidebars e blocos repetidos
-   que não são `nav`/`footer`, melhorando ainda mais a relação sinal/ruído.
-3. **Tabelas e dados estruturados:** preservar `<table>` como tabelas Markdown e
-   capturar JSON-LD/schema.org (preço, autor, data) direto no frontmatter.
-4. **Transcrição com diarização e timestamps por seção:** identificar locutores
-   e quebrar a transcrição em seções com títulos/marcas de tempo navegáveis.
-5. **Deduplicação entre páginas:** remover blocos idênticos que se repetem em
-   todas as páginas do site (banners de cookies, chamadas globais).
-6. **Normalização de links:** converter links relativos em absolutos e,
-   opcionalmente, remover parâmetros de rastreamento (`utm_*`).
-7. **Chunking para RAG:** gerar `.jsonl` com o conteúdo dividido por seções
-   (respeitando os headings) com metadados, pronto para embeddings.
-8. **Resumo automático no frontmatter:** campo `summary` gerado por LLM para
-   acelerar buscas e indexação.
-
-Os itens 1 e 8 dependem de uma chave de LLM; os demais são determinísticos.
+   envia a imagem a um modelo de visão e escreve uma legenda factual.
+2. **Resumo automático no frontmatter:** campo `summary` gerado por LLM.
+3. **Diarização de locutores** na transcrição (modelo dedicado, ex.: pyannote).

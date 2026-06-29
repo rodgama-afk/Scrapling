@@ -13,9 +13,38 @@ from __future__ import annotations
 import os
 import re
 from typing import Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 
 from markdownify import ATX, STRIP, MarkdownConverter
+
+# Parâmetros de rastreamento removidos dos links (item: normalização de links).
+_TRACKING_PARAMS = re.compile(
+    r"^(utm_[a-z]+|fbclid|gclid|gclsrc|dclid|msclkid|mc_eid|mc_cid|_ga|_gl|"
+    r"igshid|mkt_tok|yclid|wickedid|oly_enc_id|oly_anon_id|ref|ref_src|"
+    r"ref_url|spm|vero_id|vero_conv|s_cid|cmpid)$",
+    re.I,
+)
+
+
+def clean_url(url: str, base_url: Optional[str] = None,
+              absolutize: bool = True, strip_tracking: bool = True) -> str:
+    """Normaliza um link: resolve relativos para absolutos e remove trackers."""
+    if not url:
+        return url
+    if url.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+        return url
+    if absolutize and base_url:
+        url = urljoin(base_url, url)
+    if strip_tracking:
+        try:
+            parts = urlparse(url)
+            if parts.query:
+                kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                        if not _TRACKING_PARAMS.match(k)]
+                url = urlunparse(parts._replace(query=urlencode(kept)))
+        except Exception:
+            pass
+    return url
 
 # Imagens de rastreamento / espaçadores que são apenas ruído.
 _NOISE_IMG = re.compile(r"(spacer|pixel|1x1|blank|tracking|transparent|clear)\.(gif|png)", re.I)
@@ -40,7 +69,8 @@ def _humanize_filename(src: str) -> str:
 class ContextMarkdownConverter(MarkdownConverter):
     """MarkdownConverter que transforma imagens em placeholders contextuais."""
 
-    def __init__(self, image_mode: str = "placeholder", **options):
+    def __init__(self, image_mode: str = "placeholder", base_url: Optional[str] = None,
+                 absolute_links: bool = True, strip_tracking: bool = True, **options):
         options.setdefault("heading_style", ATX)  # seções com #, ##, ###
         options.setdefault("strip_document", STRIP)
         options.setdefault("escape_asterisks", False)
@@ -48,6 +78,19 @@ class ContextMarkdownConverter(MarkdownConverter):
         options.setdefault("escape_misc", False)
         super().__init__(**options)
         self.image_mode = image_mode
+        self.base_url = base_url
+        self.absolute_links = absolute_links
+        self.strip_tracking = strip_tracking
+
+    def convert_a(self, el, text, parent_tags):
+        """Normaliza o href (absoluto + sem trackers) antes da conversão padrão."""
+        if (self.base_url or self.strip_tracking) and el.attrs.get("href"):
+            el.attrs["href"] = clean_url(
+                el.attrs["href"], self.base_url,
+                absolutize=self.absolute_links and bool(self.base_url),
+                strip_tracking=self.strip_tracking,
+            )
+        return super().convert_a(el, text, parent_tags)
 
     def _image_description(self, el) -> str:
         attrs = getattr(el, "attrs", {}) or {}
@@ -91,8 +134,12 @@ class ContextMarkdownConverter(MarkdownConverter):
         # base64/inline vira um marcador para não poluir o arquivo.
         if src.startswith("data:"):
             out_src = "#imagem-incorporada"
+        elif src:
+            out_src = clean_url(src, self.base_url,
+                                absolutize=self.absolute_links and bool(self.base_url),
+                                strip_tracking=self.strip_tracking)
         else:
-            out_src = src or "#"
+            out_src = "#"
         label = "Imagem" if desc == "imagem" else f"Imagem: {desc}"
         return f"![{label}]({out_src})"
 
@@ -158,8 +205,13 @@ def clean_markdown(text: str) -> str:
     return text.strip()
 
 
-def html_to_markdown(html: str, image_mode: str = "placeholder", **options) -> str:
+def html_to_markdown(html: str, image_mode: str = "placeholder",
+                     base_url: Optional[str] = None, absolute_links: bool = True,
+                     strip_tracking: bool = True, **options) -> str:
     """Converte HTML em Markdown limpo com placeholders de imagem contextuais."""
-    converter = ContextMarkdownConverter(image_mode=image_mode, **options)
+    converter = ContextMarkdownConverter(
+        image_mode=image_mode, base_url=base_url,
+        absolute_links=absolute_links, strip_tracking=strip_tracking, **options,
+    )
     md = converter.convert(html or "")
     return clean_markdown(md)

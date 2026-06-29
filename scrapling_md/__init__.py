@@ -19,6 +19,8 @@ from .router import Router, extract, extract_to_file
 from .config import ExtractOptions
 from .crawler import Crawler
 from .marketing import MarketingGenerator
+from .chunking import chunk_markdown, results_to_chunks, write_jsonl
+from .dedup import deduplicate_corpus
 
 __version__ = "0.1.0"
 
@@ -28,6 +30,10 @@ __all__ = [
     "Router",
     "Crawler",
     "MarketingGenerator",
+    "chunk_markdown",
+    "results_to_chunks",
+    "write_jsonl",
+    "deduplicate_corpus",
     "ExtractionResult",
     "SourceType",
     "ExtractOptions",

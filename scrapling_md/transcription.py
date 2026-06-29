@@ -54,6 +54,35 @@ class TranscriptionResult:
         ]
         return "\n\n".join(lines)
 
+    def to_markdown_sections(self, interval_seconds: int = 120) -> str:
+        """Agrupa os segmentos em seções com marca de tempo (### [mm:ss]).
+
+        Cria uma nova seção a cada ``interval_seconds`` de áudio, facilitando a
+        navegação e o chunking da transcrição.
+        """
+        if not self.segments:
+            return self.text.strip()
+        sections: list = []
+        current_start = None
+        buff: list = []
+        for seg in self.segments:
+            text = seg.text.strip()
+            if not text:
+                continue
+            if current_start is None:
+                current_start = seg.start
+            buff.append(text)
+            if seg.end - current_start >= interval_seconds:
+                sections.append((current_start, " ".join(buff)))
+                buff, current_start = [], None
+        if buff and current_start is not None:
+            sections.append((current_start, " ".join(buff)))
+
+        out = []
+        for start, text in sections:
+            out.append(f"### [{_format_timestamp(start)}]\n\n{text.strip()}")
+        return "\n\n".join(out)
+
 
 class WhisperTranscriber:
     """Wrapper fino sobre faster-whisper com cache de modelo por processo."""

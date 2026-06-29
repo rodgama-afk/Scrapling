@@ -216,7 +216,12 @@ class MediaExtractor(BaseExtractor):
                 audio_path = self._download_audio(source, tmp)
                 transcriber = WhisperTranscriber(self.options)
                 result = transcriber.transcribe(audio_path, language=language)
-                transcript = result.to_markdown(self.options.include_timestamps)
+                if self.options.transcript_sections:
+                    transcript = result.to_markdown_sections(
+                        self.options.transcript_section_seconds
+                    )
+                else:
+                    transcript = result.to_markdown(self.options.include_timestamps)
                 language = result.language
                 method = f"faster-whisper:{self.options.whisper_model}"
 

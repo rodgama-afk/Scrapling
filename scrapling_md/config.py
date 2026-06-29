@@ -43,6 +43,13 @@ class ExtractOptions:
     #   "keep"        -> comportamento padrão do markdownify
     #   "remove"      -> remove as imagens
     image_mode: str = "placeholder"
+    # Extrai o bloco de conteúdo principal (readability) descartando sidebars.
+    extract_main: bool = True
+    # Captura dados estruturados (JSON-LD/schema.org) para o frontmatter.
+    structured_data: bool = True
+    # Normalização de links no Markdown.
+    absolute_links: bool = True       # resolve links relativos -> absolutos
+    strip_tracking: bool = True       # remove utm_*, fbclid, gclid, etc.
 
     # --- Mídia / Whisper ---
     whisper_model: str = "small"
@@ -51,6 +58,9 @@ class ExtractOptions:
     language: Optional[str] = None
     prefer_subtitles: bool = False
     include_timestamps: bool = False
+    # Agrupa a transcrição em seções com marca de tempo (### [mm:ss]).
+    transcript_sections: bool = False
+    transcript_section_seconds: int = 120
 
     # --- RSS / Podcast ---
     rss_limit: int = 10
@@ -65,6 +75,7 @@ class ExtractOptions:
     url_includes: Optional[str] = None  # só segue URLs contendo esta substring
     url_excludes: Optional[str] = None  # ignora URLs contendo esta substring
     crawl_delay: float = 0.0  # segundos entre requisições (educado)
+    dedup_cross_page: bool = True  # remove blocos repetidos em todas as páginas
 
     # --- Geral ---
     timeout: int = 60

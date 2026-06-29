@@ -62,6 +62,22 @@ def _build_parser() -> argparse.ArgumentParser:
         "--keep-boilerplate", action="store_true",
         help="Mantém nav/cabeçalho/rodapé/menus (por padrão são removidos).",
     )
+    web.add_argument(
+        "--no-main-content", action="store_true",
+        help="Desliga a extração do conteúdo principal (readability).",
+    )
+    web.add_argument(
+        "--no-structured", action="store_true",
+        help="Não captura dados estruturados (JSON-LD/schema.org).",
+    )
+    web.add_argument(
+        "--keep-tracking", action="store_true",
+        help="Mantém parâmetros de rastreamento (utm_*, fbclid, ...) nos links.",
+    )
+    web.add_argument(
+        "--relative-links", action="store_true",
+        help="Não converte links relativos em absolutos.",
+    )
 
     media = parser.add_argument_group("mídia / whisper")
     media.add_argument(
@@ -81,6 +97,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--timestamps", action="store_true",
         help="Inclui marcações de tempo na transcrição.",
     )
+    media.add_argument(
+        "--transcript-sections", action="store_true",
+        help="Agrupa a transcrição em seções com marca de tempo (### [mm:ss]).",
+    )
+    media.add_argument(
+        "--section-seconds", type=int, default=120,
+        help="Duração de cada seção da transcrição em segundos (padrão: 120).",
+    )
 
     crawl = parser.add_argument_group("crawler recursivo")
     crawl.add_argument(
@@ -97,6 +121,10 @@ def _build_parser() -> argparse.ArgumentParser:
     crawl.add_argument("--url-excludes", default=None, help="Ignora URLs que contenham esta substring.")
     crawl.add_argument("--delay", type=float, default=0.0, help="Segundos entre requisições (educado).")
     crawl.add_argument(
+        "--no-dedup", action="store_true",
+        help="Não remove blocos repetidos entre páginas do site.",
+    )
+    crawl.add_argument(
         "--marketing", action="store_true",
         help="Gera um brief de marketing (MARKETING.md) a partir do conteúdo rastreado/extraído.",
     )
@@ -109,6 +137,16 @@ def _build_parser() -> argparse.ArgumentParser:
     rss.add_argument(
         "--no-transcribe", action="store_true",
         help="Para RSS, gera apenas o índice do feed, sem transcrever áudios.",
+    )
+
+    out = parser.add_argument_group("saída para RAG")
+    out.add_argument(
+        "--chunks", action="store_true",
+        help="Gera também um chunks.jsonl (conteúdo dividido por seções).",
+    )
+    out.add_argument(
+        "--chunk-size", type=int, default=1500,
+        help="Tamanho máximo (caracteres) de cada chunk (padrão: 1500).",
     )
 
     parser.add_argument("-v", "--verbose", action="store_true", help="Saída detalhada.")
@@ -125,6 +163,13 @@ def _options_from_args(args: argparse.Namespace) -> ExtractOptions:
         css_selector=args.css,
         image_mode=args.image_mode,
         strip_boilerplate=not args.keep_boilerplate,
+        extract_main=not args.no_main_content,
+        structured_data=not args.no_structured,
+        absolute_links=not args.relative_links,
+        strip_tracking=not args.keep_tracking,
+        transcript_sections=args.transcript_sections,
+        transcript_section_seconds=args.section_seconds,
+        dedup_cross_page=not args.no_dedup,
         whisper_model=args.whisper_model,
         whisper_device=args.device,
         language=args.language,
@@ -197,6 +242,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             paths = write_result(result, args.out_dir)
             for path in paths:
                 print(f"[scrapling-md] Gravado: {path}", file=sys.stderr)
+
+    # Geração de chunks (.jsonl) para RAG a partir de todo o conteúdo.
+    if args.chunks and corpus and not args.stdout:
+        import os
+
+        from .chunking import results_to_chunks, write_jsonl
+
+        chunks = results_to_chunks(corpus, max_chars=args.chunk_size)
+        os.makedirs(args.out_dir, exist_ok=True)
+        path = write_jsonl(chunks, os.path.join(args.out_dir, "chunks.jsonl"))
+        print(f"[scrapling-md] Chunks RAG ({len(chunks)}): {path}", file=sys.stderr)
 
     # Geração de marketing a partir de todo o conteúdo coletado.
     if args.marketing and corpus:

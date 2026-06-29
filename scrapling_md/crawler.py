@@ -109,6 +109,14 @@ class Crawler:
             if self.options.crawl_delay:
                 time.sleep(self.options.crawl_delay)
 
+        # Remove blocos repetidos em (quase) todas as páginas do site.
+        if self.options.dedup_cross_page and len(results) >= 3:
+            from .dedup import deduplicate_corpus
+
+            removed = deduplicate_corpus(results)
+            if removed and self.options.verbose:
+                print(f"[crawler] dedup: {removed} blocos repetidos removidos")
+
         return results
 
     def crawl_as_result(self, start_url: str) -> ExtractionResult:

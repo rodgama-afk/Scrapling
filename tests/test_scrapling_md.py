@@ -192,6 +192,151 @@ def test_image_filename_fallback():
     assert _humanize_filename("/img/8a3f9c2e1b.jpg") == "imagem"  # hash -> genérico
 
 
+# --- normalização de links (item 6) --------------------------------------
+def test_clean_url():
+    from scrapling_md.markdown import clean_url
+
+    assert clean_url("/x", "https://s.com/a/b") == "https://s.com/x"
+    assert clean_url("p?utm_source=n&utm_medium=e&id=42", "https://s.com/") == "https://s.com/p?id=42"
+    assert clean_url("p?fbclid=abc&q=1", "https://s.com/") == "https://s.com/p?q=1"
+    assert clean_url("#sec", "https://s.com/") == "#sec"
+    assert clean_url("mailto:a@b.com") == "mailto:a@b.com"
+
+
+def test_link_normalization_in_markdown():
+    from scrapling_md.markdown import html_to_markdown
+
+    md = html_to_markdown(
+        '<a href="/promo?utm_campaign=x&ref=y&pid=9">oferta</a>',
+        base_url="https://loja.com/cat/",
+    )
+    assert md == "[oferta](https://loja.com/promo?pid=9)"
+
+
+# --- conteúdo principal / readability (item 2) ---------------------------
+def test_extract_main_content_drops_sidebar():
+    from lxml import html as lhtml
+
+    from scrapling_md.content import extract_main_content
+
+    doc = lhtml.fromstring(
+        "<body><aside><h3>Leia também</h3><a href='/a'>A</a><a href='/b'>B</a></aside>"
+        "<main><article><p>" + ("Conteúdo principal com muito texto. " * 12) + "</p></article></main>"
+        "</body>"
+    )
+    main = extract_main_content(doc)
+    assert main is not None
+    text = " ".join(main.itertext())
+    assert "Conteúdo principal" in text
+    assert "Leia também" not in text
+
+
+# --- dados estruturados JSON-LD (item 3) ---------------------------------
+def test_extract_jsonld_product():
+    from scrapling_md.structured import extract_jsonld
+
+    scripts = ['{"@context":"https://schema.org","@type":"Product","name":"Foo",'
+               '"brand":{"@type":"Brand","name":"Acme"},'
+               '"offers":{"@type":"Offer","price":"99.90","priceCurrency":"BRL"},'
+               '"aggregateRating":{"@type":"AggregateRating","ratingValue":"4.5","reviewCount":"10"}}']
+    data = extract_jsonld(scripts)
+    assert data["price"] == "99.90"
+    assert data["price_currency"] == "BRL"
+    assert data["brand"] == "Acme"
+    assert data["rating"] == "4.5"
+    assert data["rating_count"] == "10"
+
+
+def test_extract_jsonld_graph_and_invalid():
+    from scrapling_md.structured import extract_jsonld
+
+    scripts = [
+        "isto não é json",
+        '{"@graph":[{"@type":"WebSite","name":"Site"},'
+        '{"@type":"Article","headline":"Título","author":{"name":"Ana"},"datePublished":"2024-01-02"}]}',
+    ]
+    data = extract_jsonld(scripts)
+    assert data["author"] == "Ana"
+    assert data["published"] == "2024-01-02"
+    assert data["schema_name"] == "Título"
+
+
+# --- chunking RAG (item 7) -----------------------------------------------
+def test_chunk_markdown_by_section():
+    from scrapling_md.chunking import chunk_markdown
+
+    r = ExtractionResult(
+        "https://x/p", SourceType.WEB, title="Doc",
+        body_markdown="# Doc\n\nIntro.\n\n## Seção A\n\nTexto A.\n\n## Seção B\n\nTexto B.",
+        metadata={},
+    )
+    chunks = chunk_markdown(r)
+    sections = [c["section"] for c in chunks]
+    assert "Seção A" in sections and "Seção B" in sections
+    assert all(c["source"] == "https://x/p" for c in chunks)
+    assert all(c["id"].startswith("doc-") for c in chunks)
+    a = next(c for c in chunks if c["section"] == "Seção A")
+    assert "Texto A." in a["content"]
+
+
+def test_chunk_splits_large_section():
+    from scrapling_md.chunking import chunk_markdown
+
+    big = "\n\n".join(["Parágrafo número %d com bastante conteúdo." % i for i in range(40)])
+    r = ExtractionResult("u", SourceType.WEB, title="T", body_markdown="## S\n\n" + big, metadata={})
+    chunks = chunk_markdown(r, max_chars=300)
+    assert len(chunks) > 1
+    assert all(c["char_count"] <= 400 for c in chunks)
+
+
+def test_write_jsonl(tmp_path):
+    import json
+
+    from scrapling_md.chunking import write_jsonl
+
+    p = str(tmp_path / "chunks.jsonl")
+    write_jsonl([{"id": "a", "content": "olá"}, {"id": "b", "content": "x"}], p)
+    lines = open(p, encoding="utf-8").read().splitlines()
+    assert len(lines) == 2
+    assert json.loads(lines[0])["content"] == "olá"
+
+
+# --- deduplicação entre páginas (item 5) ---------------------------------
+def test_deduplicate_corpus():
+    from scrapling_md.dedup import deduplicate_corpus
+
+    common = "Aceitamos cookies neste site para melhorar a experiência."
+    pages = [
+        ExtractionResult(f"u{i}", SourceType.WEB, title=f"P{i}",
+                         body_markdown=f"# P{i}\n\n{common}\n\nConteúdo único da página {i}.",
+                         metadata={})
+        for i in range(4)
+    ]
+    removed = deduplicate_corpus(pages)
+    assert removed >= 1
+    for i, p in enumerate(pages):
+        assert common not in p.body_markdown          # boilerplate removido
+        assert f"único da página {i}" in p.body_markdown  # conteúdo único mantido
+        assert f"# P{i}" in p.body_markdown            # heading preservado
+
+
+# --- transcrição em seções (item 4) --------------------------------------
+def test_transcript_sections():
+    from scrapling_md.transcription import TranscriptionResult, TranscriptSegment
+
+    segs = [
+        TranscriptSegment(0, 30, "Parte um."),
+        TranscriptSegment(30, 70, "Parte dois."),
+        TranscriptSegment(70, 140, "Parte três."),
+        TranscriptSegment(140, 160, "Parte quatro."),
+    ]
+    res = TranscriptionResult(text="...", segments=segs)
+    md = res.to_markdown_sections(interval_seconds=120)
+    assert "### [00:00]" in md
+    assert "### [02:20]" in md  # nova seção após 120s
+    assert "Parte um." in md and "Parte quatro." in md
+
+
 # --- web (offline, via Selector) -----------------------------------------
 HTML_SAMPLE = (
     '<html><head><title>Meu Artigo</title>'
