@@ -5,9 +5,17 @@ It performs a breadth-first crawl starting from a seed URL, following only
 links that stay on the same registered domain, and writes every visited page
 (title, URL, and extracted text) into one Markdown file.
 
+Three fetch engines are available via ``--engine``:
+
+* ``stealth``  – ``StealthyFetcher``, a stealth Chromium that passes most bot
+  protections (default; best for sites that return 403 to plain HTTP clients).
+* ``dynamic``  – ``DynamicFetcher``, a plain Playwright Chromium (renders JS).
+* ``http``     – ``Fetcher``, a fast HTTP client with no browser (no JS).
+
 Usage:
     python examples/recursive_scraper.py https://ie.com.br
-    python examples/recursive_scraper.py https://ie.com.br --max-pages 50 --max-depth 3 -o ie.md
+    python examples/recursive_scraper.py https://ie.com.br --engine stealth --max-pages 50 --max-depth 3 -o ie.md
+    python examples/recursive_scraper.py https://ie.com.br --engine http
 
 The crawler is polite by default: it honours a delay between requests, skips
 binary/asset URLs, and de-duplicates already-visited pages.
@@ -21,8 +29,6 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from urllib.parse import urldefrag, urlparse
-
-from scrapling.fetchers import Fetcher
 
 # URL suffixes we never want to crawl (assets, downloads, media).
 _SKIP_SUFFIXES = (
@@ -59,6 +65,46 @@ def _normalize(url: str) -> str:
     return url
 
 
+def make_fetch(engine: str, timeout: int):
+    """Return a ``fetch(url) -> Response`` callable for the chosen engine.
+
+    ``timeout`` is given in seconds; browser engines expect milliseconds, so it
+    is converted here. Browser engines are imported lazily so the ``http``
+    engine works without Playwright installed.
+    """
+    if engine == "http":
+        from scrapling.fetchers import Fetcher
+
+        def fetch(url: str):
+            return Fetcher.get(url, timeout=timeout, stealthy_headers=True)
+
+    elif engine == "dynamic":
+        from scrapling.fetchers import DynamicFetcher
+
+        def fetch(url: str):
+            return DynamicFetcher.fetch(
+                url, timeout=timeout * 1000, network_idle=True, disable_resources=True
+            )
+
+    elif engine == "stealth":
+        from scrapling.fetchers import StealthyFetcher
+
+        def fetch(url: str):
+            return StealthyFetcher.fetch(
+                url,
+                timeout=timeout * 1000,
+                network_idle=True,
+                disable_resources=True,
+                solve_cloudflare=True,
+                google_search=True,
+            )
+
+    else:  # pragma: no cover - argparse restricts choices
+        raise ValueError(f"Unknown engine: {engine}")
+
+    return fetch
+
+
 def _is_crawlable(url: str, root_domain: str) -> bool:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -70,8 +116,9 @@ def _is_crawlable(url: str, root_domain: str) -> bool:
     return True
 
 
-def crawl(seed: str, max_pages: int, max_depth: int, delay: float, timeout: int):
+def crawl(seed: str, max_pages: int, max_depth: int, delay: float, timeout: int, engine: str = "stealth"):
     """Breadth-first crawl. Yields dicts with page data as each page is fetched."""
+    fetch = make_fetch(engine, timeout)
     root_domain = _registered_domain(urlparse(seed).netloc)
     seen: set[str] = set()
     queue: deque[tuple[str, int]] = deque([(_normalize(seed), 0)])
@@ -80,7 +127,7 @@ def crawl(seed: str, max_pages: int, max_depth: int, delay: float, timeout: int)
     while queue and len(seen) <= max_pages:
         url, depth = queue.popleft()
         try:
-            resp = Fetcher.get(url, timeout=timeout, stealthy_headers=True)
+            resp = fetch(url)
         except Exception as exc:  # noqa: BLE001 - report and keep crawling
             yield {"url": url, "depth": depth, "error": str(exc)}
             continue
@@ -154,6 +201,12 @@ def to_markdown(seed: str, pages: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("seed", help="Seed URL to start crawling from")
+    parser.add_argument(
+        "--engine",
+        choices=("stealth", "dynamic", "http"),
+        default="stealth",
+        help="Fetch engine: stealth browser (default), dynamic browser, or plain http",
+    )
     parser.add_argument("--max-pages", type=int, default=25, help="Max pages to fetch (default: 25)")
     parser.add_argument("--max-depth", type=int, default=2, help="Max link depth from the seed (default: 2)")
     parser.add_argument("--delay", type=float, default=1.0, help="Seconds to wait between requests (default: 1.0)")
@@ -167,8 +220,12 @@ def main(argv: list[str] | None = None) -> int:
     out_path = args.output or (_registered_domain(urlparse(args.seed).netloc) + ".md")
 
     pages: list[dict] = []
-    print(f"Crawling {args.seed} (max {args.max_pages} pages, depth {args.max_depth})...", file=sys.stderr)
-    for page in crawl(args.seed, args.max_pages, args.max_depth, args.delay, args.timeout):
+    print(
+        f"Crawling {args.seed} via '{args.engine}' engine "
+        f"(max {args.max_pages} pages, depth {args.max_depth})...",
+        file=sys.stderr,
+    )
+    for page in crawl(args.seed, args.max_pages, args.max_depth, args.delay, args.timeout, args.engine):
         if "error" in page:
             print(f"  ! {page['url']} -> {page['error']}", file=sys.stderr)
         else:
