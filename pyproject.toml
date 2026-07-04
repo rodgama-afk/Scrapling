@@ -97,6 +97,11 @@ whisper = [
 media = [
     "yt-dlp>=2024.0.0",
 ]
+# Scraper de portais de orçamento (formulários JS) -> planilha .xlsx.
+orcamento = [
+    "playwright>=1.49.0",
+    "openpyxl>=3.1.0",
+]
 # Companion app `scrapling_md`: extrai páginas/vídeos/áudios → Markdown para IA.
 extractor = [
     "scrapling[fetchers]",
@@ -120,6 +125,7 @@ Repository = "https://github.com/D4Vinci/Scrapling"
 [project.scripts]
 scrapling = "scrapling.cli:main"
 scrapling-md = "scrapling_md.cli:main"
+scrapling-orcamento = "scrapling_md.orcamento:main"
 
 [tool.setuptools]
 zip-safe = false
